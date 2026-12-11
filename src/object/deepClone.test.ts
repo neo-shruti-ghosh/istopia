@@ -81,6 +81,49 @@ describe('deepClone', () => {
     expect(copy.map.get('me')).toBe(copy.map);
     expect([...copy.set][0]).toBe(copy.set);
   });
+  it('clones structures nested deeper than the call stack', () => {
+    type Node = { child?: Node; leaf?: string };
+    const depth = 100_000;
+    const original = Array.from({ length: depth }).reduce<Node>((inner) => ({ child: inner }), {
+      leaf: 'end',
+    });
+    let copy: Node = deepClone(original);
+    let source: Node = original;
+    let levels = 0;
+    // Plain boolean instead of expect() per level: Vitest formats the deeply nested
+    // objects it is given, which overflows the stack itself.
+    let allCopied = true;
+    while (copy.child && source.child) {
+      allCopied &&= copy !== source;
+      copy = copy.child;
+      source = source.child;
+      levels += 1;
+    }
+    expect(levels).toBe(depth);
+    expect(allCopied).toBe(true);
+    expect(copy).toEqual({ leaf: 'end' });
+    expect(copy === source).toBe(false);
+  });
+  it('clones deeply nested arrays', () => {
+    const depth = 100_000;
+    const original = Array.from({ length: depth }).reduce<unknown[]>((inner) => [inner], []);
+    let copy = deepClone(original);
+    let levels = 0;
+    while (copy.length === 1) {
+      copy = copy[0] as unknown[];
+      levels += 1;
+    }
+    expect(levels).toBe(depth);
+  });
+  it('keeps shared dates and regexps shared', () => {
+    const date = new Date(0);
+    const re = /x/;
+    const copy = deepClone({ d1: date, d2: date, r1: re, r2: re });
+    expect(copy.d1).toBe(copy.d2);
+    expect(copy.d1).not.toBe(date);
+    expect(copy.r1).toBe(copy.r2);
+    expect(copy.r1).not.toBe(re);
+  });
   it('keeps shared references shared', () => {
     const shared = { s: 1 };
     const copy = deepClone({ a: shared, b: shared });

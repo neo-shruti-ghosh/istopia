@@ -1,7 +1,54 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { deepMerge } from './deepMerge';
 
+type Node = { child?: Node } & Record<string, unknown>;
+
+// Builds { child: { child: ... leaf } } without recursion.
+const nest = (depth: number, leaf: Record<string, unknown>): Node =>
+  Array.from({ length: depth }).reduce<Node>((inner) => ({ child: inner }), leaf);
+
 describe('deepMerge', () => {
+  it('merges structures nested deeper than the call stack', () => {
+    const depth = 100_000;
+    let node: Node = deepMerge(nest(depth, { a: 1 }), nest(depth, { b: 2 }));
+    let levels = 0;
+    while (node.child) {
+      node = node.child;
+      levels += 1;
+    }
+    expect(levels).toBe(depth);
+    expect(node).toEqual({ a: 1, b: 2 });
+  });
+  it('produces circular output for circular input', () => {
+    const target: Record<string, unknown> = { name: 't' };
+    target.self = target;
+    const source: Record<string, unknown> = { extra: 1 };
+    source.self = source;
+    const result = deepMerge(target, source) as Record<string, unknown>;
+    expect(result.self).toBe(result);
+    expect(result.name).toBe('t');
+    expect(result.extra).toBe(1);
+    expect(target).not.toHaveProperty('extra');
+  });
+  it('reuses the result when the same pair of objects is merged twice', () => {
+    const shared = { x: 1 };
+    const src = { y: 2 };
+    const result = deepMerge({ a: shared, b: shared }, { a: src, b: src });
+    expect(result.a).toBe(result.b);
+    expect(result.a).toEqual({ x: 1, y: 2 });
+  });
+  it('does not run inherited getters', () => {
+    let calls = 0;
+    const proto = {
+      get trap() {
+        calls += 1;
+        return 1;
+      },
+    };
+    const target = Object.assign(Object.create(proto) as Record<string, unknown>, { a: 1 });
+    deepMerge(target, { trap: 2 });
+    expect(calls).toBe(0);
+  });
   it('merges nested plain objects', () => {
     expect(deepMerge({ a: { x: 1, y: 2 }, b: 1 }, { a: { y: 3, z: 4 }, c: 2 })).toEqual({
       a: { x: 1, y: 3, z: 4 },

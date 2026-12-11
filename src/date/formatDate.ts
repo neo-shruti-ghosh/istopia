@@ -8,7 +8,8 @@ const pad = (value: number, length = 2): string =>
  *
  * Tokens: `YYYY` `YY` (year), `MM` `M` (month), `DD` `D` (day), `HH` `H` (24-hour),
  * `hh` `h` (12-hour), `mm` `m` (minutes), `ss` `s` (seconds), `SSS` (milliseconds),
- * `A` / `a` (AM/PM, am/pm). Wrap literal text in brackets: `[at]`.
+ * `A` / `a` (AM/PM, am/pm). Wrap literal text in brackets: `[at]` (an unclosed `[` makes
+ * the rest literal). Runs in linear time, so untrusted patterns are safe.
  *
  * @throws {RangeError} if the date is invalid.
  * @example
@@ -42,8 +43,9 @@ export const formatDate = (
     A: p.hours < 12 ? 'AM' : 'PM',
     a: p.hours < 12 ? 'am' : 'pm',
   };
+  // `(?:]|$)` lets an unclosed `[` match to the end, so each `[` is scanned once (linear).
   return pattern.replace(
-    /\[([^\]]*)]|YYYY|YY|MM|M|DD|D|HH|H|hh|h|mm|m|ss|s|SSS|A|a/g,
+    /\[([^\]]*)(?:]|$)|YYYY|YY|MM|M|DD|D|HH|H|hh|h|mm|m|ss|s|SSS|A|a/g,
     (token, literal?: string) => literal ?? values[token as keyof typeof values],
   );
 };

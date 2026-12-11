@@ -1,55 +1,82 @@
 import { ownEnumerableKeys } from './ownEnumerableKeys';
 
-// Containers are registered in `seen` before their children are cloned, so circular
-// references resolve to the clone instead of recursing forever.
-const clone = (value: unknown, seen: Map<object, unknown>): unknown => {
-  if (typeof value !== 'object' || value === null) return value;
-  if (seen.has(value)) return seen.get(value);
-  if (value instanceof Date) return new Date(value.getTime());
-  if (value instanceof RegExp) return new RegExp(value.source, value.flags);
-  if (value instanceof Map) {
-    const out = new Map<unknown, unknown>();
-    seen.set(value, out);
-    value.forEach((v, k) => out.set(clone(k, seen), clone(v, seen)));
-    return out;
-  }
-  if (value instanceof Set) {
-    const out = new Set<unknown>();
-    seen.set(value, out);
-    value.forEach((v) => out.add(clone(v, seen)));
-    return out;
-  }
-  if (Array.isArray(value)) {
-    // forEach skips holes, so sparse arrays stay sparse.
-    const out: unknown[] = new Array<unknown>(value.length);
-    seen.set(value, out);
-    value.forEach((v, i) => {
-      out[i] = clone(v, seen);
-    });
-    return out;
-  }
-  const out = Object.create(Object.getPrototypeOf(value) as object | null) as object;
-  seen.set(value, out);
-  ownEnumerableKeys(value).forEach((key) => {
-    // defineProperty (not assignment) so a "__proto__" key can't change the prototype.
-    Object.defineProperty(out, key, {
-      value: clone((value as Record<PropertyKey, unknown>)[key], seen),
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-  });
-  return out;
-};
-
 /**
  * Deeply clones a value. Supports plain objects, arrays (holes preserved), Date, RegExp,
  * Map, Set, and class instances (prototype preserved, own enumerable props copied).
- * Circular references are reproduced in the clone. Functions are copied by reference.
+ * Circular and shared references are reproduced in the clone. Functions are copied by
+ * reference. Works at any nesting depth (no recursion, so no stack overflow).
  *
  * @example
  * const original = { a: [1, { b: 2 }], d: new Date() };
  * const copy = deepClone(original);
  * copy.a === original.a; // false
  */
-export const deepClone = <T>(value: T): T => clone(value, new Map()) as T;
+export const deepClone = <T>(value: T): T => {
+  const seen = new Map<object, unknown>();
+  // Deferred work that fills in a container's children. Using a worklist instead of
+  // recursion keeps the call stack flat however deeply the input is nested.
+  const pending: (() => void)[] = [];
+
+  // Returns the clone of `source` right away, as an empty shell for containers. The shell is
+  // registered in `seen` before its children are scheduled, so circular references resolve
+  // to it. Never calls itself directly; only the scheduled tasks do.
+  const cloneShell = (source: unknown): unknown => {
+    if (typeof source !== 'object' || source === null) return source;
+    if (seen.has(source)) return seen.get(source);
+    if (source instanceof Date) {
+      const out = new Date(source.getTime());
+      seen.set(source, out);
+      return out;
+    }
+    if (source instanceof RegExp) {
+      const out = new RegExp(source.source, source.flags);
+      seen.set(source, out);
+      return out;
+    }
+    if (source instanceof Map) {
+      const out = new Map<unknown, unknown>();
+      seen.set(source, out);
+      pending.push(() => {
+        source.forEach((v, k) => out.set(cloneShell(k), cloneShell(v)));
+      });
+      return out;
+    }
+    if (source instanceof Set) {
+      const out = new Set<unknown>();
+      seen.set(source, out);
+      pending.push(() => {
+        source.forEach((v) => out.add(cloneShell(v)));
+      });
+      return out;
+    }
+    if (Array.isArray(source)) {
+      const out: unknown[] = new Array<unknown>(source.length);
+      seen.set(source, out);
+      pending.push(() => {
+        // forEach skips holes, so sparse arrays stay sparse.
+        source.forEach((v, i) => {
+          out[i] = cloneShell(v);
+        });
+      });
+      return out;
+    }
+    const out = Object.create(Object.getPrototypeOf(source) as object | null) as object;
+    seen.set(source, out);
+    pending.push(() => {
+      ownEnumerableKeys(source).forEach((key) => {
+        // defineProperty (not assignment) so a "__proto__" key can't change the prototype.
+        Object.defineProperty(out, key, {
+          value: cloneShell((source as Record<PropertyKey, unknown>)[key]),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      });
+    });
+    return out;
+  };
+
+  const result = cloneShell(value);
+  for (let task = pending.pop(); task; task = pending.pop()) task();
+  return result as T;
+};

@@ -1,18 +1,18 @@
 import { type DateOptions, type DateParts, fromParts, getParts } from './parts';
 
-const FIELDS: Partial<Record<string, { source: string; key: keyof DateParts }>> = {
-  YYYY: { source: '(\\d{4})', key: 'year' },
-  MM: { source: '(\\d{2})', key: 'month' },
-  M: { source: '(\\d{1,2})', key: 'month' },
-  DD: { source: '(\\d{2})', key: 'day' },
-  D: { source: '(\\d{1,2})', key: 'day' },
-  HH: { source: '(\\d{2})', key: 'hours' },
-  H: { source: '(\\d{1,2})', key: 'hours' },
-  mm: { source: '(\\d{2})', key: 'minutes' },
-  m: { source: '(\\d{1,2})', key: 'minutes' },
-  ss: { source: '(\\d{2})', key: 'seconds' },
-  s: { source: '(\\d{1,2})', key: 'seconds' },
-  SSS: { source: '(\\d{3})', key: 'milliseconds' },
+const FIELDS: Partial<Record<string, { digits: string; key: keyof DateParts }>> = {
+  YYYY: { digits: '\\d{4}', key: 'year' },
+  MM: { digits: '\\d{2}', key: 'month' },
+  M: { digits: '\\d{1,2}', key: 'month' },
+  DD: { digits: '\\d{2}', key: 'day' },
+  D: { digits: '\\d{1,2}', key: 'day' },
+  HH: { digits: '\\d{2}', key: 'hours' },
+  H: { digits: '\\d{1,2}', key: 'hours' },
+  mm: { digits: '\\d{2}', key: 'minutes' },
+  m: { digits: '\\d{1,2}', key: 'minutes' },
+  ss: { digits: '\\d{2}', key: 'seconds' },
+  s: { digits: '\\d{1,2}', key: 'seconds' },
+  SSS: { digits: '\\d{3}', key: 'milliseconds' },
 };
 
 const DEFAULTS: DateParts = {
@@ -33,8 +33,12 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/
  * hour 25, or a local time skipped by a DST change).
  *
  * Tokens: `YYYY`, `MM` `M`, `DD` `D`, `HH` `H` (24-hour), `mm` `m`, `ss` `s`, `SSS`.
- * Wrap literal text in brackets: `[T]`. Missing fields default to 1970-01-01 00:00:00.000.
+ * Wrap literal text in brackets: `[T]` (an unclosed `[` makes the rest literal).
+ * Single-letter tokens are greedy: they take two digits when available and never give them
+ * back, so `'DM'` reads `'112'` as day 11, month 2. Missing fields default to
+ * 1970-01-01 00:00:00.000. Runs in linear time, so untrusted patterns and inputs are safe.
  *
+ * @throws {RangeError} if the pattern is too large for the regex engine to compile.
  * @example
  * parseDate('25/12/2026', 'DD/MM/YYYY'); // Date for Dec 25 2026, 00:00 local
  * parseDate('31/02/2026', 'DD/MM/YYYY'); // null
@@ -44,19 +48,39 @@ export const parseDate = (
   pattern: string,
   { utc = false }: DateOptions = {},
 ): Date | null => {
-  const tokens = [...pattern.matchAll(/\[([^\]]*)]|YYYY|MM?|DD?|HH?|mm?|ss?|SSS|[\s\S]/g)];
+  // `(?:]|$)` lets an unclosed `[` match to the end, so each `[` is scanned once (linear).
+  const tokens = [
+    ...pattern.matchAll(/\[([^\]]*)(?:]|$)|YYYY|MM?|DD?|HH?|mm?|ss?|SSS|[\s\S]/g),
+  ].map(([token, literal]) => ({
+    text: literal ?? token,
+    field: literal === undefined ? FIELDS[token] : undefined,
+  }));
+  // Each field uses `(?=(?<name>digits))\k<name>`, which acts as an atomic group: the
+  // digits it takes are never given back, so no backtracking can occur. Literal text is
+  // always escaped, so the pattern can't inject regex syntax.
   const source = tokens
-    .map(([token, literal]) => literal ?? FIELDS[token]?.source ?? escapeRegExp(token))
+    .map(({ text, field }, i) =>
+      field ? `(?=(?<f${i}>${field.digits}))\\k<f${i}>` : escapeRegExp(text),
+    )
     .join('');
-  const keys = tokens.flatMap(([token, literal]) => {
-    const field = literal === undefined ? FIELDS[token] : undefined;
-    return field ? [field.key] : [];
-  });
-  const match = new RegExp(`^${source}$`).exec(input);
+  // Every part of `source` is escaped or fixed, so this can only fail when the pattern
+  // exceeds the engine's regex size limit. V8 compiles lazily, so that error surfaces on
+  // `exec`, not on construction.
+  let match: RegExpExecArray | null;
+  try {
+    match = new RegExp(`^${source}$`).exec(input);
+  } catch (cause) {
+    throw new RangeError('parseDate: pattern is too large', { cause });
+  }
   if (!match) return null;
 
-  const parts = keys.reduce<DateParts>(
-    (acc, key, i) => ({ ...acc, [key]: Number(match[i + 1]) - (key === 'month' ? 1 : 0) }),
+  // `groups` is undefined when the pattern has no fields.
+  const groups = match.groups ?? {};
+  const parts = tokens.reduce<DateParts>(
+    (acc, { field }, i) =>
+      field
+        ? { ...acc, [field.key]: Number(groups[`f${i}`]) - (field.key === 'month' ? 1 : 0) }
+        : acc,
     DEFAULTS,
   );
   const date = fromParts(parts, utc);

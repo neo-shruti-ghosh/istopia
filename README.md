@@ -146,12 +146,15 @@ Format tokens: `YYYY` `YY` `MM` `M` `DD` `D` `HH` `H` `hh` `h` `mm` `m` `ss` `s`
 
 - **Sparse arrays**: array helpers read holes as `undefined`, the same way `Array.from` and spread do. `compact` drops them, and `deepClone` keeps them.
 - **`isBlank`, `isEven`, `isOdd`** return plain `boolean`s, not type guards. A guard like `(s: string) => s is string` would narrow the `else` branch to `never`.
-- **`isEqual`**: `NaN` equals `NaN` and `0` equals `-0`. Map keys and Set members are matched by identity, while Map values are compared deeply. Non-plain objects must share a prototype. Circular structures are supported.
-- **`deepMerge`**: arrays and non-plain values from `source` replace the ones in `target`, and a source `undefined` overwrites. Unmerged values are shared by reference, not cloned. `__proto__` keys can't pollute prototypes. Circular inputs are not supported.
-- **`get`** returns `unknown`. Narrow the result with the `is*` guards. Use an array path for keys that contain dots: `get(obj, ['a.b'])`.
+- **`isEqual`**: `NaN` equals `NaN` and `0` equals `-0`. Map keys and Set members are matched by identity, while Map values are compared deeply. Non-plain objects must share a prototype. Circular structures are equal when following them never reveals a difference.
+- **`deepMerge`**: arrays and non-plain values from `source` replace the ones in `target`, and a source `undefined` overwrites. Unmerged values are shared by reference, not cloned. `__proto__` keys can't pollute prototypes. Circular input gives circular output, because merging the same pair of objects twice reuses the first result.
+- **Any nesting depth**: `deepClone`, `isEqual`, and `deepMerge` use a worklist instead of recursion, so very deep input (for example hostile JSON) can't overflow the stack. They have been tested to 1,000,000 levels.
+- **`get`** returns `unknown`. Narrow the result with the `is*` guards. Use an array path for keys that contain dots: `get(obj, ['a.b'])`. `__proto__`, `constructor`, and `prototype` are only read as own properties, so `get({}, '__proto__')` is `undefined`, not `Object.prototype`.
 - **`contains`, `containsAll`, `containsAny`, `hasValue`** compare with SameValueZero, like `includes`: `NaN` matches `NaN`, and objects match by reference, not deeply. `containsAll` and `containsAny` build a `Set`, so they run in O(n + m).
 - **Dates**: inputs are never mutated. Functions that return a `Date` pass invalid dates through as invalid dates. Boolean checks return `false` and number results return `NaN`. `formatDate` and `toISODate` throw a `RangeError` instead. `parseDate` returns `null` for impossible values such as Feb 30 or a local time skipped by DST.
+- **Date patterns** are safe to take from users. `formatDate` and `parseDate` run in linear time, and literal text is escaped. An unclosed `[` makes the rest of the pattern literal. In `parseDate`, single-letter tokens are greedy, so `'DM'` reads `'112'` as day 11, month 2. A pattern too large for the regex engine throws a `RangeError`.
 - **`randomInt` and `shuffle`** use `Math.random`, so they are not deterministic and not cryptographically secure.
+- **`range` size limit**: `range` throws a `RangeError` instead of building more than 10,000,000 items (about 80 MB). The check runs before anything is allocated, so huge or untrusted arguments can't crash the process with an out-of-memory error.
 - **Errors**: invalid arguments throw a `RangeError`, for example `chunk(arr, 0)`, `clamp(n, 10, 0)`, `range(0, 5, 0)`, or `round(n, 1.5)`.
 
 ## License

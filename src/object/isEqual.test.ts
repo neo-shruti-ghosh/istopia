@@ -70,6 +70,23 @@ describe('isEqual', () => {
     c.self = c;
     expect(isEqual(a, c)).toBe(false);
   });
+  it('compares structures nested deeper than the call stack', () => {
+    const nest = (leaf: unknown) =>
+      Array.from({ length: 100_000 }).reduce<unknown>((inner) => ({ child: [inner] }), leaf);
+    expect(isEqual(nest(1), nest(1))).toBe(true);
+    expect(isEqual(nest(1), nest(2))).toBe(false);
+  });
+  it('treats cycles of different lengths with the same shape as equal', () => {
+    const a: Record<string, unknown> = {};
+    a.self = a;
+    const b: Record<string, unknown> = {};
+    b.self = { self: b };
+    expect(isEqual(a, b)).toBe(true);
+  });
+  it('handles very wide structures', () => {
+    const wide = Array.from({ length: 200_000 }, (_, i) => ({ i }));
+    expect(isEqual(wide, structuredClone(wide))).toBe(true);
+  });
   it('compares repeated references to equal-but-distinct objects', () => {
     const x = { v: 1 };
     expect(isEqual([x, x], [{ v: 1 }, { v: 1 }])).toBe(true);

@@ -27,4 +27,12 @@ describe('range', () => {
     expect(() => range(0, NaN)).toThrow(RangeError);
     expect(() => range(0, 5, NaN)).toThrow(RangeError);
   });
+  it('allows up to 10 million items', () => {
+    expect(range(10_000_000)).toHaveLength(10_000_000);
+  });
+  it('throws instead of allocating more than 10 million items', () => {
+    expect(() => range(10_000_001)).toThrow(RangeError);
+    expect(() => range(0, 1e9)).toThrow(RangeError);
+    expect(() => range(0, 1e308, 1e-300)).toThrow(RangeError);
+  });
 });

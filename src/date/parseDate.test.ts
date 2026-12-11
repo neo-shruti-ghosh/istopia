@@ -21,6 +21,31 @@ describe('parseDate', () => {
     expect(parseDate('2026.01.02', 'YYYY.MM.DD')).toEqual(new Date(2026, 0, 2));
     expect(parseDate('2026x01x02', 'YYYY.MM.DD')).toBeNull();
   });
+  it('escapes bracketed literals instead of treating them as regex syntax', () => {
+    expect(parseDate('2026.01', 'YYYY[.]MM')).toEqual(new Date(2026, 0, 1));
+    expect(parseDate('2026x01', 'YYYY[.]MM')).toBeNull();
+    expect(parseDate('(a+)+', '[(a+)+]')).toEqual(new Date(1970, 0, 1));
+    expect(parseDate('aaaa', '[(a+)+]')).toBeNull();
+  });
+  it('treats an unclosed bracket as literal to the end', () => {
+    expect(parseDate('T YYYY', '[T YYYY')).toEqual(new Date(1970, 0, 1));
+  });
+  it('reads single-letter tokens greedily', () => {
+    expect(parseDate('112', 'DM')).toEqual(new Date(1970, 1, 11));
+    expect(parseDate('512', 'DMM')).toBeNull();
+  });
+  it('runs in linear time on hostile patterns and inputs', () => {
+    const start = performance.now();
+    expect(parseDate(`${'a'.repeat(5000)}!`, '[(a+)+]')).toBeNull();
+    expect(parseDate(`${'1'.repeat(60)}x`, 'DM'.repeat(25))).toBeNull();
+    expect(parseDate('x', '[a['.repeat(2000))).toBeNull();
+    expect(parseDate('x', '[a]'.repeat(20000))).toBeNull();
+    expect(parseDate('1'.repeat(100000), 'D'.repeat(1000))).toBeNull();
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+  it('throws a RangeError for patterns too large for the regex engine', () => {
+    expect(() => parseDate('x', '[a['.repeat(500000))).toThrow(RangeError);
+  });
   it('defaults missing fields to 1970-01-01 00:00', () => {
     expect(parseDate('14:30', 'HH:mm')).toEqual(new Date(1970, 0, 1, 14, 30));
   });

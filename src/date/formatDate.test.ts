@@ -21,6 +21,16 @@ describe('formatDate', () => {
     expect(formatDate(date, '[Today is] YYYY [at] HH')).toBe('Today is 2026 at 09');
     expect(formatDate(date, '[]YYYY')).toBe('2026');
   });
+  it('treats an unclosed bracket as literal to the end', () => {
+    expect(formatDate(date, 'YYYY [at HH')).toBe('2026 at HH');
+  });
+  it('runs in linear time on hostile patterns', () => {
+    const start = performance.now();
+    expect(formatDate(date, '['.repeat(200000))).toBe('['.repeat(199999));
+    expect(formatDate(date, '[a'.repeat(100000))).toBe(`a${'[a'.repeat(99999)}`);
+    expect(formatDate(date, '[a]'.repeat(100000))).toBe('a'.repeat(100000));
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
   it('supports UTC', () => {
     expect(formatDate(date, 'HH:mm', { utc: true })).toBe('14:07');
   });

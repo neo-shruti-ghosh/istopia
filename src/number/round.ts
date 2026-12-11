@@ -20,5 +20,8 @@ export const round = (value: number, precision = 0): number => {
     throw new RangeError(`round: precision must be an integer, got ${precision}`);
   }
   if (!Number.isFinite(value)) return value;
-  return shift(Math.round(shift(value, precision)), -precision);
+  const shifted = shift(value, precision);
+  // More decimals than a double can hold: nothing to round.
+  if (!Number.isFinite(shifted)) return value;
+  return shift(Math.round(shifted), -precision);
 };
